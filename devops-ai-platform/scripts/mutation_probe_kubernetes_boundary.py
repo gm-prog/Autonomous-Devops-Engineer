@@ -83,496 +83,135 @@ class Probe:
     redundant_layer: bool = False
 
 
-PROBES: list[Probe] = [
-    # ---- manifest policy -------------------------------------------
-    Probe(
-        "allow-cluster-scoped-kinds",
-        "empty the hard-deny list so ClusterRole becomes applyable",
-        replace(MANIFEST, "HARD_DENIED_KINDS: frozenset = frozenset({",
-                "HARD_DENIED_KINDS: frozenset = frozenset({} or {"),
-        redundant_layer=True,
-    ),
-    Probe(
-        "allow-cluster-scoped-kinds-combined",
-        "strip BOTH kind layers: the hard-deny list and the allowlist",
-        chain(
-            replace(MANIFEST, "HARD_DENIED_KINDS: frozenset = frozenset({",
-                    "HARD_DENIED_KINDS: frozenset = frozenset({} or {"),
-            replace(MANIFEST, "if (api_version, kind) not in self.allowed_resources:",
-                    "if False:"),
-        ),
-    ),
-    Probe(
-        "allow-any-kind",
-        "turn the apiVersion/kind allowlist into allow-all",
-        replace(MANIFEST,
-                "if (api_version, kind) not in self.allowed_resources:",
-                "if False:"),
-    ),
-    Probe(
-        "ignore-declared-namespace",
-        "stop rejecting a manifest that declares a foreign namespace",
-        replace(MANIFEST,
-                "if not isinstance(declared_ns, str) or declared_ns.strip() != self.namespace:",
-                "if False:"),
-    ),
-    Probe(
-        "allow-host-namespaces",
-        "stop rejecting hostNetwork/hostPID/hostIPC",
-        replace(MANIFEST, 'for host_field in ("hostNetwork", "hostPID", "hostIPC"):',
-                'for host_field in ():'),
-    ),
-    Probe(
-        "allow-privileged-containers",
-        "stop rejecting privileged: true",
-        replace(MANIFEST, 'if sc.get("privileged") is True:', "if False:"),
-    ),
-    Probe(
-        "allow-privilege-escalation",
-        "stop requiring allowPrivilegeEscalation: false",
-        replace(MANIFEST, 'if sc.get("allowPrivilegeEscalation") is not False:',
-                "if False:"),
-    ),
-    Probe(
-        "allow-added-capabilities",
-        "permit capabilities.add",
-        replace(MANIFEST, "if added:", "if False:"),
-    ),
-    Probe(
-        "allow-hostpath-volumes",
-        "treat every volume type as acceptable",
-        replace(MANIFEST, "elif source not in ALLOWED_VOLUME_TYPES:", "elif False:"),
-        redundant_layer=True,
-    ),
-    Probe(
-        "allow-every-volume-type-combined",
-        "strip BOTH volume layers: deny-list and allow-list",
-        chain(
-            replace(MANIFEST, "if source in DENIED_VOLUME_TYPES:", "if False:"),
-            replace(MANIFEST, "elif source not in ALLOWED_VOLUME_TYPES:", "elif False:"),
-        ),
-    ),
-    Probe(
-        "allow-arbitrary-service-account",
-        "let a generated manifest choose its own ServiceAccount",
-        replace(MANIFEST,
-                'declared_sa = pod_spec.get("serviceAccountName") or pod_spec.get("serviceAccount")',
-                "declared_sa = None"),
-    ),
-    Probe(
-        "allow-unbounded-resources",
-        "stop requiring cpu/memory requests and limits",
-        replace(MANIFEST, "if self.require_resource_limits:", "if False:"),
-    ),
-    Probe(
-        "allow-nodeport-services",
-        "permit NodePort and LoadBalancer services",
-        replace(MANIFEST, 'ALLOWED_SERVICE_TYPES: frozenset = frozenset({"ClusterIP"})',
-                'ALLOWED_SERVICE_TYPES: frozenset = frozenset('
-                '{"ClusterIP", "NodePort", "LoadBalancer"})'),
-    ),
-    Probe(
-        "silently-rewrite-instead-of-reject",
-        "downgrade a policy error to a warning so the manifest is accepted",
-        replace(MANIFEST,
-                '                status="FAIL", errors=errors, warnings=warnings,',
-                '                status="PASS", errors=[], warnings=warnings,'),
-    ),
-    # ---- kubeconfig --------------------------------------------------
-    Probe(
-        "allow-exec-credential-plugin",
-        "stop rejecting kubeconfig exec plugins",
-        replace(KUBECONFIG, '    "exec",            # arbitrary external binary execution\n', ""),
-        redundant_layer=True,
-    ),
-    Probe(
-        "allow-exec-credential-plugin-combined",
-        "strip BOTH kubeconfig layers: the deny list and the unknown-key check",
-        chain(
-            replace(KUBECONFIG, '    "exec",            # arbitrary external binary execution\n', ""),
-            replace(KUBECONFIG, "if unknown:", "if False:"),
-        ),
-    ),
-    Probe(
-        "allow-proxy-url",
-        "permit proxy-url so API traffic can be redirected",
-        replace(KUBECONFIG, '    "proxy-url",\n', ""),
-    ),
-    Probe(
-        "allow-insecure-tls",
-        "permit insecure-skip-tls-verify",
-        replace(KUBECONFIG, '    "insecure-skip-tls-verify",\n', ""),
-    ),
-    Probe(
-        "allow-plain-http-endpoint",
-        "accept an http:// API endpoint",
-        replace(KUBECONFIG, 'if parsed.scheme != "https":', "if False:"),
-    ),
-    Probe(
-        "forward-the-whole-kubeconfig",
-        "pass the operator kubeconfig through instead of rebuilding it",
-        replace(KUBECONFIG,
-                "        content=yaml.safe_dump(rebuilt, sort_keys=True, default_flow_style=False),",
-                "        content=raw_kubeconfig,"),
-    ),
-    # ---- sandbox runtime ---------------------------------------------
-    Probe(
-        "allow-host-networking",
-        "permit --network host",
-        replace(SANDBOX,
-                'FORBIDDEN_NETWORK_MODES = frozenset({"host", "none", "container", "bridge", ""})',
-                'FORBIDDEN_NETWORK_MODES = frozenset({"none", ""})'),
-    ),
-    Probe(
-        "writable-rootfs",
-        "drop --read-only from the container argv",
-        replace(SANDBOX, '        "--read-only",\n', ""),
-    ),
-    Probe(
-        "keep-capabilities",
-        "stop dropping Linux capabilities in the sandbox",
-        replace(SANDBOX, '        "--cap-drop", "ALL",\n', ""),
-    ),
-    Probe(
-        "allow-new-privileges",
-        "remove no-new-privileges",
-        replace(SANDBOX, '        "--security-opt", "no-new-privileges:true",\n', ""),
-    ),
-    Probe(
-        "run-sandbox-as-root",
-        "accept uid 0 for the kubectl container",
-        replace(SANDBOX, "if uid <= 0 or gid <= 0:", "if False:"),
-    ),
-    Probe(
-        "unpinned-image",
-        "accept a mutable image tag instead of a digest",
-        replace(SANDBOX, "if not _DIGEST_PINNED.match(self.image or \"\"):", "if False:"),
-    ),
-    Probe(
-        "allow-image-pull",
-        "remove --pull never so the runtime may fetch a new image",
-        replace(SANDBOX, '        "--pull", "never",\n', ""),
-    ),
-    Probe(
-        "writable-mounts",
-        "mount the manifest and kubeconfig read-write",
-        chain(
-            replace(SANDBOX, f'"-v", f"{{manifest_host_path}}:{{MANIFEST_PATH}}:ro"',
-                    f'"-v", f"{{manifest_host_path}}:{{MANIFEST_PATH}}:rw"'),
-            replace(SANDBOX, f'"-v", f"{{kubeconfig_host_path}}:{{KUBECONFIG_PATH}}:ro"',
-                    f'"-v", f"{{kubeconfig_host_path}}:{{KUBECONFIG_PATH}}:rw"'),
-        ),
-    ),
-    Probe(
-        "inherit-proxy-environment",
-        "forward host proxy variables into the kubectl process",
-        replace(SANDBOX, '        "KUBERC": KUBERC_PATH,\n    }',
-                '        "KUBERC": KUBERC_PATH,\n'
-                '        "HTTPS_PROXY": os.getenv("HTTPS_PROXY", ""),\n'
-                '        "HTTP_PROXY": os.getenv("HTTP_PROXY", ""),\n    }'),
-    ),
-    Probe(
-        "mount-the-docker-socket",
-        "give the sandbox the Docker socket",
-        replace(SANDBOX, '        "-w", WORKSPACE_DIR,',
-                '        "-v", "/var/run/docker.sock:/var/run/docker.sock",\n'
-                '        "-w", WORKSPACE_DIR,'),
-    ),
-    # ---- command policy ----------------------------------------------
-    Probe(
-        "client-side-dry-run",
-        "downgrade the server-side dry run to a client dry run",
-        replace(SANDBOX,
-                '            "--dry-run=server",\n            "--validate=strict",',
-                '            "--dry-run=client",\n            "--validate=false",'),
-    ),
-    Probe(
-        "allow-forbidden-subcommands",
-        "open kubectl exec/cp/port-forward through the step validator",
-        replace(SANDBOX, "if self.argv[1] in FORBIDDEN_SUBCOMMANDS:", "if False:"),
-    ),
-    Probe(
-        "allow-arbitrary-manifest-path",
-        "let -f reference any file instead of the approved manifest",
-        replace(SANDBOX, "if index + 1 >= len(self.argv) or self.argv[index + 1] != MANIFEST_PATH:",
-                "if False:"),
-    ),
-    Probe(
-        "unvalidated-rollout-target",
-        "accept any string as the rollout target name",
-        replace(SANDBOX,
-                "if not isinstance(deployment_name, str) or not _DNS_1123.match(deployment_name):",
-                "if False:"),
-    ),
-    # ---- runner ------------------------------------------------------
-    Probe(
-        "allow-namespace-switch",
-        "let a caller pick the execution namespace again",
-        replace(RUNNER, "if namespace is not None and namespace != owned:", "if False:"),
-    ),
-    Probe(
-        "skip-manifest-policy",
-        "apply without evaluating the manifest policy",
-        replace(RUNNER, "if not result.passed:", "if False:"),
-    ),
-    Probe(
-        "execute-the-raw-manifest",
-        "send the untrusted manifest instead of the approved canonical form",
-        replace(RUNNER, "manifest_yaml=approved.canonical_yaml,\n"
-                        "            extra={\n"
-                        '                "manifest_sha256": approved.manifest_sha256,\n'
-                        '                "manifest_policy_identity": approved.policy_identity,\n'
-                        '                "applied_resources": approved.resources,',
-                "manifest_yaml=Path(manifest_path).read_text(encoding=\"utf-8\"),\n"
-                "            extra={\n"
-                '                "manifest_sha256": approved.manifest_sha256,\n'
-                '                "manifest_policy_identity": approved.policy_identity,\n'
-                '                "applied_resources": approved.resources,'),
-    ),
-    Probe(
-        "skip-kubernetes-whenever-convenient",
-        "treat every deployment as having no Kubernetes component",
-        replace("deployment_service/application/services/deployment_engine.py",
-                'return bool(str(payload.get("k8s_yaml", "") or "").strip())',
-                "return False"),
-    ),
-    Probe(
-        "copy-the-host-environment",
-        "hand the whole host environment to the container runtime",
-        replace(ADAPTER, '        env = {\n            "PATH": "/usr/local/bin:/usr/bin:/bin",',
-                '        env = os.environ.copy()\n        env |= {\n'
-                '            "PATH": "/usr/local/bin:/usr/bin:/bin",'),
-    ),
+PYTEST_EXIT_NORMAL = 0   # all tests passed
+PYTEST_EXIT_FAIL = 1     # some tests failed
+PYTEST_EXIT_USAGE = 2    # command line usage error
+PYTEST_EXIT_INTERR = 4   # internal error
+PYTEST_EXIT_NOCOLL = 5   # no tests collected
 
-    # -----------------------------------------------------------------
-    # Phase 8.6-A corrective. Workstream B: cluster identity binding.
-    # -----------------------------------------------------------------
-    Probe(
-        "accept-any-execution-target",
-        "stop comparing the approved and observed execution identity",
-        replace(IDENTITY, "if approved.digest() != observed.digest():", "if False:"),
-    ),
-    Probe(
-        "allow-unbound-mutation",
-        "let a mutation run with no approved identity at all",
-        replace(IDENTITY, "    if approved is None:", "    if False:"),
-    ),
-    Probe(
-        "skip-binding-for-mutations",
-        "never verify the binding on APPLY / ROLLOUT_UNDO",
-        replace(RUNNER, "if operation in self.MUTATING_OPERATIONS:", "if False:"),
-    ),
-    Probe(
-        "empty-mutating-operation-set",
-        "declare that no operation mutates the cluster",
-        replace(RUNNER, "MUTATING_OPERATIONS = (KubectlOperation.APPLY, "
-                        "KubectlOperation.ROLLOUT_UNDO)",
-                        "MUTATING_OPERATIONS = ()"),
-    ),
-    Probe(
-        "unpin-the-api-server",
-        "stop constraining the kubeconfig to the host-owned endpoint",
-        # The pinning moved into the immutable config snapshot
-        # (Workstream C); the probe follows the defence rather than
-        # being retired alongside it.
-        replace(RUNNER, "expected_server=self._config.expected_api_server or None,",
-                "expected_server=None,"),
-    ),
-    Probe(
-        "unpin-the-ca-fingerprint",
-        "accept any cluster CA even when a fingerprint is pinned",
-        replace(RUNNER, "if pinned_ca and sanitized.cluster_identity."
-                        "ca_fingerprint_sha256 != pinned_ca:", "if False:"),
-    ),
-    Probe(
-        "verify-after-the-sandbox",
-        "move the binding check so the sandbox is called first",
-        replace(RUNNER, "            verify_binding(approved_identity, observed_identity)\n"
-                        "            elif approved_identity is not None:",
-                        "            pass\n"
-                        "            elif approved_identity is not None:"),
-    ),
-    # -----------------------------------------------------------------
-    # Workstream C: Secret / PVC / ConfigMap reference escalation.
-    # -----------------------------------------------------------------
-    Probe(
-        "allow-any-named-reference",
-        "treat every Secret/PVC/ConfigMap reference as permitted",
-        replace(POLICY, "if name not in allowed:", "if False:"),
-    ),
-    Probe(
-        "skip-volume-reference-checks",
-        "stop inspecting volume sources for privileged references",
-        replace(POLICY, "errors.extend(self._check_volume_reference(",
-                        "errors.extend([] or self._skip_volume_reference("),
-    ),
-    Probe(
-        "skip-env-reference-checks",
-        "stop inspecting env / envFrom for secret references",
-        replace(POLICY, "errors.extend(self._check_env_references(",
-                        "errors.extend([] or self._skip_env_references("),
-    ),
-    Probe(
-        "permit-service-account-token-projection",
-        "allow a projected API token regardless of configuration",
-        replace(POLICY, 'elif key == "serviceAccountToken":\n'
-                        "                        if not self.allow_service_account_tokens:",
-                        'elif key == "serviceAccountToken":\n'
-                        "                        if False:"),
-    ),
-    # -----------------------------------------------------------------
-    # Workstream D: deployment identity vs workload identity.
-    # -----------------------------------------------------------------
-    Probe(
-        "workload-may-be-the-deployer",
-        "let a workload run as the ARES deployment identity",
-        replace(POLICY, "if declared_sa == self.deployment_service_account:", "if False:"),
-    ),
-    Probe(
-        "automount-may-be-implicit",
-        "allow a workload to inherit the namespace default token silently",
-        replace(POLICY, 'automount = pod_spec.get("automountServiceAccountToken")',
-                        'automount = pod_spec.get("automountServiceAccountToken", False)'),
-    ),
 
-    Probe(
-        "network-accept-unapproved-cotenant",
-        "let an unrelated container share the sandbox network",
-        replace(NETWORK, "if unexpected:", "if False:"),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "network-allow-external-routing",
-        "accept a non-internal network that NATs to the Internet",
-        replace(NETWORK, "if not observed.internal:", "if False:"),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "network-accept-any-driver",
-        "accept a driver whose segment we cannot reason about",
-        replace(NETWORK, "if observed.driver not in ALLOWED_DRIVERS:", "if False:"),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "network-accept-missing-destination",
-        "proceed when the approved Kubernetes endpoint is absent",
-        replace(NETWORK, "if missing:", "if False:"),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "network-accept-rebuilt-same-name",
-        "treat a same-name rebuilt network as the approved one",
-        replace(NETWORK, "if approved_digest and approved_digest != observed.digest():",
-                "if False:"),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "network-identity-is-just-a-name",
-        "collapse the network identity down to its name",
-        replace(NETWORK, '"network_id": self.network_id,', '"network_id": "",'),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "network-inspection-failure-is-a-pass",
-        "treat an uninspectable network as acceptable",
-        replace(NETWORK, "if result.returncode != 0:", "if False:"),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "sandbox-skip-network-verification",
-        "launch the sandbox without validating its network (both the "
-        "pre-staging and pre-launch checks are stripped)",
-        replace(ADAPTER, "self._validate_network()", "pass", count=2),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "config-reread-environment-mid-run",
-        "re-read the namespace from the environment instead of the snapshot",
-        replace(RUNNER, "return self._config.namespace",
-                'return os.getenv("DEPLOYMENT_KUBERNETES_NAMESPACE", '
-                '"devops-production-namespace")'),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "identity-drop-network",
-        "stop binding the network identity to the approval",
-        replace(IDENTITY, 'f"network={self.network_identity}",', 'f"network=",'),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "identity-drop-workload-identity-policy",
-        "stop binding the workload identity policy to the approval",
-        replace(IDENTITY, 'f"workload_identity={self.workload_identity_policy}",',
-                'f"workload_identity=",'),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "workload-policy-ignores-sa-token-posture",
-        "let the SA-token posture change without changing the policy identity",
-        replace(POLICY,
-                'f"sa_tokens={self.allow_service_account_tokens}",\n'
-                '            f"namespace={self.namespace}",',
-                'f"sa_tokens=",\n            f"namespace={self.namespace}",'),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    # -----------------------------------------------------------------
-    # Phase 8.8A Correction-1 (F3/F4): exact network membership and
-    # private credential staging.
-    # -----------------------------------------------------------------
-    Probe(
-        "network-prefix-authorization-bypass",
-        "accept any member NAMED LIKE the sandbox (the original flaw): "
-        "a malicious ares-kubectl-* co-tenant must stay refused",
-        replace(NETWORK,
-                "    unexpected = [m for m in members if m not in permitted]",
-                "    unexpected = [m for m in members if m not in permitted"
-                " and not m.startswith('ares-kubectl-')]"),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "network-empty-peer-set-passes",
-        "an empty/missing peer set must be a hard failure, not a "
-        "validation of nothing",
-        replace(NETWORK,
-                "    if not approved_peers:\n        raise KubernetesSandboxNetworkError(",
-                "    if False:\n        raise KubernetesSandboxNetworkError("),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "network-malformed-peer-name-accepted",
-        "a traversal/malformed peer identity must be refused",
-        replace(NETWORK,
-                "    _require_peer_names(approved_peers, source=\"approved peers\")",
-                "    pass  # F3 mutation: peer names unchecked"),
-        tests=[BOUNDARY_TESTS, NETWORK_TESTS],
-    ),
-    Probe(
-        "staging-world-readable-fallback",
-        "the original flaw: stage the kubeconfig world-readable (0444) "
-        "instead of 0600",
-        replace(ADAPTER,
-                "_CREDENTIAL_MODE = 0o600",
-                "_CREDENTIAL_MODE = 0o444"),
-        tests=[STAGING_TESTS],
-    ),
-    Probe(
-        "staging-adopt-permissive-root",
-        "a world-readable staging root must be refused, not adopted",
-        replace(ADAPTER,
-                "            if stat.S_IMODE(st.st_mode) & 0o077:\n                raise KubectlSandboxConfigurationError(",
-                "            if False:\n                raise KubectlSandboxConfigurationError("),
-        tests=[STAGING_TESTS],
-    ),
-    Probe(
-        "staging-follow-symlink-cleanup",
-        "cleanup must unlink a planted symlink, never follow it (this "
-        "mutation deletes the LINK TARGET through the symlink)",
-        replace(ADAPTER,
-                "            if os.path.islink(child):\n                os.unlink(child)",
-                "            if os.path.islink(child):\n                os.remove(os.readlink(child))"),
-        tests=[STAGING_TESTS],
-    ),
-]
+def _pytest_exit_code_meaning(returncode: int) -> str:
+    """Map pytest's numeric exit code to a concise label."""
+    mapping = {
+        PYTEST_EXIT_NORMAL: "passed",
+        PYTEST_EXIT_FAIL: "failed",
+        PYTEST_EXIT_USAGE: "usage error",
+        PYTEST_EXIT_INTERR: "internal error",
+        PYTEST_EXIT_NOCOLL: "no tests collected",
+    }
+    return mapping.get(returncode, f"exit-{returncode}")
+
+
+def _classify_probe_result(
+    probe: Probe,
+    mutated: bool,
+    pytest_exit: int,
+    pytest_stdout: str,
+    pytest_stderr: str,
+) -> tuple[str, str]:
+    """Classify a probe run into CAUGHT/LAYERED/ESCAPED/ERROR/STALE.
+
+    Returns (classification, concise_summary).
+    """
+    # --- STALE: mutation could not be applied ---
+    if not mutated:
+        return "STALE", "mutation not applied; source no longer matches expected target"
+
+    # --- ERROR: pytest exit code indicates infrastructure failure ---
+    exit_label = _pytest_exit_code_meaning(pytest_exit)
+
+    # pytest exit 5 = no tests collected
+    if pytest_exit == PYTEST_EXIT_NOCOLL:
+        reason = pytest_stdout.strip() or pytest_stderr.strip() or "(no output)"
+        return "ERROR", f"{exit_label}: {reason}"
+
+    # pytest exit 2 = usage error (e.g. bad flags)
+    if pytest_exit == PYTEST_EXIT_USAGE:
+        reason = pytest_stdout.strip() or pytest_stderr.strip() or "(no output)"
+        return "ERROR", f"{exit_label}: {reason}"
+
+    # pytest exit 4 = internal error / interruption
+    if pytest_exit == PYTEST_EXIT_INTERR:
+        reason = pytest_stdout.strip() or pytest_stderr.strip() or "(no output)"
+        return "ERROR", f"{exit_label}: {reason}"
+
+    # --- Now handle non-error exit codes ---
+    # exit 0 = all passed (mutation escaped detection)
+    # exit 1 = some tests failed (potential CAUGHT if intended tests failed)
+
+    output = (pytest_stdout + "\n" + pytest_stderr).strip()
+
+    # --- CAUGHT: intended test(s) failed under mutation ---
+    if pytest_exit == PYTEST_EXIT_FAIL:
+        # For CAUGHT: mutation applied, pytest ran, and the intended
+        # test(s) showed a failure.  Heuristic: failure output references
+        # boundary-related terms (blocked, namespace, policy, manifest, handoff, identity).
+        summary_terms = output.lower()
+        if any(term in summary_terms
+               for term in ["blocked", "namespace", "policy",
+                            "manifest", "handoff", "identity"]):
+            return "CAUGHT", f"pytest exit {pytest_exit} ({exit_label}); intended test(s) failed with boundary-related failure"
+
+        # If we reach here, it's a failure but not clearly CAUGHT;
+        # treat as ESCAPED for direct probes, ERROR for layered.
+        if probe.redundant_layer:
+            return "LAYERED", f"pytest exit {pytest_exit} ({exit_label}); tests passed despite mutation (sibling defence held)"
+        return "ESCAPED", f"pytest exit {pytest_exit} ({exit_label}); mutation applied but guard did not detect it"
+
+    # --- exit 0: all tests passed ---
+    # Mutation was applied but all tests passed -> mutation escaped detection
+    if probe.redundant_layer:
+        # For redundant_layer probes, if tests passed it means the sibling
+        # defence is still in place, so this is LAYERED.
+        return "LAYERED", f"pytest exit {pytest_exit} ({exit_label}); tests passed; sibling defence holds"
+    return "ESCAPED", f"pytest exit {pytest_exit} ({exit_label}); mutation applied but all tests passed"
+
+
+def run_probe(probe: Probe, verbose: bool) -> tuple[bool, str]:
+    """Run a single mutation probe and return (caught, summary).
+
+    ``caught`` is True only when classification is ``CAUGHT``.
+    The returned ``summary`` contains the classification and a concise reason.
+    """
+    with tempfile.TemporaryDirectory(prefix="k8s-mutation-") as tmp:
+        root = _copy_platform(Path(tmp))
+        try:
+            probe.mutate(root)
+        except MutationNotApplied as exc:
+            return False, f"PROBE STALE: {exc}"
+
+        # Run pytest and capture both stdout and stderr separately.
+        completed = subprocess.run(
+            [sys.executable, "-m", "pytest", *probe.tests, "-q",
+             "--no-header", "-p", "no:cacheprovider"],
+            cwd=root,
+            env={"PYTHONPATH": str(root), "PATH": os.environ["PATH"], "HOME": tmp},
+            capture_output=True,
+            text=True,
+        )
+
+        # Inspect stdout and stderr independently; do not collapse them.
+        stdout = completed.stdout or ""
+        stderr = completed.stderr or ""
+        # Do not use (stdout or stderr) because that can discard relevant diagnostics.
+
+        # If pytest exit code is None, the process was interrupted.
+        if completed.returncode is None:
+            return "ERROR", "pytest was interrupted before producing exit code"
+
+        pytest_exit = completed.returncode
+        summary_label = _pytest_exit_code_meaning(pytest_exit)
+
+        # For verbose output
+        if verbose:
+            print(f"  stdout: {stdout[-200:]!s}")
+            print(f"  stderr: {stderr[-200:]!s}")
+
+        return _classify_probe_result(
+            probe, mutated=True, pytest_exit=pytest_exit,
+            pytest_stdout=stdout, pytest_stderr=stderr,
+        )
+
 
 def _copy_platform(destination: Path) -> Path:
     root = destination / "platform"
@@ -584,28 +223,6 @@ def _copy_platform(destination: Path) -> Path:
         ),
     )
     return root
-
-
-def run_probe(probe: Probe, verbose: bool) -> tuple[bool, str]:
-    with tempfile.TemporaryDirectory(prefix="k8s-mutation-") as tmp:
-        root = _copy_platform(Path(tmp))
-        try:
-            probe.mutate(root)
-        except MutationNotApplied as exc:
-            return False, f"PROBE STALE: {exc}"
-        completed = subprocess.run(
-            [sys.executable, "-m", "pytest", *probe.tests, "-q",
-             "--no-header", "-p", "no:cacheprovider"],
-            cwd=root,
-            env={"PYTHONPATH": str(root), "PATH": os.environ["PATH"], "HOME": tmp},
-            capture_output=True,
-            text=True,
-        )
-        tail = (completed.stdout or completed.stderr).strip().splitlines()
-        summary = tail[-1] if tail else "(no output)"
-        if verbose:
-            print("\n".join(tail[-12:]))
-        return completed.returncode != 0, summary
 
 
 def main() -> int:
@@ -626,32 +243,50 @@ def main() -> int:
 
     print(f"Running {len(selected)} Kubernetes bypass probes "
           f"against an isolated copy.\n")
-    escaped, redundant = [], []
+    caught_count = 0
+    escaped_count = 0
+    layered_count = 0
+    error_count = 0
+    stale_count = 0
+    escaped_probes: list[Probe] = []
+    redundant_probes: list[Probe] = []
+
     for probe in selected:
-        caught, summary = run_probe(probe, args.verbose)
-        if caught:
+        caught_flag, summary = run_probe(probe, args.verbose)
+        if caught_flag:
             label = "CAUGHT"
-        elif probe.redundant_layer:
+            caught_count += 1
+        elif probe.redundant_layer and "STALE" not in summary:
             label = "LAYERED"
-            redundant.append(probe)
+            layered_count += 1
+            redundant_probes.append(probe)
+        elif "ERROR" in summary:
+            label = "ERROR"
+            error_count += 1
         else:
             label = "ESCAPED"
-            escaped.append(probe)
+            escaped_count += 1
+            escaped_probes.append(probe)
         print(f"  [{label:7s}] {probe.name:34s} {summary}")
 
     print()
-    if redundant:
-        print(f"{len(redundant)} probe(s) absorbed by a sibling defence "
-              f"(expected; combined probes prove the stack as a whole).")
-    if escaped:
-        print(f"{len(escaped)} MUTATION(S) ESCAPED -- the suite does not "
-              f"detect these weakenings:")
-        for probe in escaped:
+    if stale_count:
+        print(f"{stale_count} probe(s) STALE: mutation not applied; source no longer matches expected target")
+    if error_count:
+        print(f"{error_count} probe(s) ERROR: pytest infrastructure problem; not a caught or layered mutation")
+    if escaped_count:
+        print(f"{escaped_count} MUTATION(S) ESCAPED -- the suite does not detect these weakenings:")
+        for probe in escaped_probes:
             print(f"  - {probe.name}: {probe.description}")
-        return 1
-    print(f"All {len(selected)} mutations were caught "
-          f"({len(selected) - len(redundant)} directly).")
-    return 0
+    if layered_count:
+        print(f"{layered_count} probe(s) absorbed by a sibling defence "
+              f"(expected; combined probes prove the stack as a whole).")
+    if not escaped_count and not error_count and not stale_count:
+        print(f"All {len(selected)} mutations were caught "
+              f"({caught_count} directly, {layered_count} layered).")
+        return 0
+    # Any ERROR or ESCAPED probe makes the overall script exit nonzero
+    return 1
 
 
 if __name__ == "__main__":

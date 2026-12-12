@@ -294,3 +294,16 @@ Arena's independent review of the uncommitted repair found the direct Kind harne
 - Evidence levels, kept distinct: direct Kind harness = runner-callback contract; production durable lease-fenced handoff = deployment-service-to-Kind/service-HTTP E2E route plus lease/engine suites. Hosted run 43701969925 is historical evidence for `37b8b7a` only, **not** for this uncommitted diff. Live Kind E2E: **NOT RUN LOCALLY** (no Docker/Kind/kubectl here).
 - Post-remediation local evidence: trust suites 255 passed/1 skipped; mutation probes 70/70 caught (67 direct, 3 layered), both former escapes individually caught; host-execution guard clean (10 modules); offline harness identity assertions verified against a fake sandbox. Earlier full-suite figure (638 passed, 26 Redis `127.0.0.1:6399` connection failures, no clean-tree baseline rerun) stands unchanged and those failures are not reclassified as passes.
 - Still uncommitted/unstaged; nothing pushed/approved/merged. **NO-GO** unchanged pending authorized publication, green exact-head hosted CI, branch-protection verification, and independent approval.
+
+<!-- P2.1-REVIEW-BRANCH-CLARIFICATION-2026-12-12 -->
+## Review-branch state clarification — 2026-12-12
+
+This section clarifies the relationship between the published review-only branch and PR #16, so a reader of this snapshot can distinguish historical worktree state from the current review publication.
+
+- Review-only branch: `review/pr16-p2.1-evidence-integrity-20261212`; review commit: `138eab0629215005e2510bc820518059fba9000c`.
+- Its parent is `37b8b7ae8516d3737e6d55828f28dcc1e527408c`; the original PR #16 head branch remains `fix/p2.1-kubernetes-attempt-correlation` at `37b8b7ae8516d3737e6d55828f28dcc1e527408c`.
+- The review-only branch is **not** PR #16 and no PR was created from it.
+- At the time of this publication verification, GitHub reported no push-triggered workflow runs/check-runs for the review SHA `138eab0` (this is preserved as date-/context-dependent, not a timeless fact).
+- The review-only publication does **not** validate the updated PR head and does **not** make PR #16 merge-ready.
+- Historical validation counts and failures are preserved with their original provenance; they are not upgraded to independently reproduced results.
+- NO-GO pending validation on the actual PR head, branch-protection/required-check verification, and independent review approval remains in effect.

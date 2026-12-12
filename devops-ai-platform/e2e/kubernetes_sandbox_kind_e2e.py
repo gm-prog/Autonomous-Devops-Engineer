@@ -108,16 +108,27 @@ def recording_handoff(store: List[Dict[str, Any]]):
     The production runner refuses every mutating ``apply`` that lacks a
     ``before_handoff`` callback (P2.1). This harness drives the runner
     directly, outside ``DeploymentEngine``, so it supplies the seam
-    itself: validate the trusted context shape and append a copy to
-    ``store`` for later assertions.
+    itself: record the callback invocation and append a shallow copy
+    to ``store`` for later assertions.
 
     This is NOT the production durable-evidence mechanism. It does
     not persist operation evidence to any durable store, does not
     enforce execution-lease ownership or fencing, and does not
     exercise ``DeploymentEngine``'s fenced evidence-commit transaction
     (that path is covered by the deployment-service-to-Kind E2E and
-    the lease/engine suites). It establishes only that a valid-shaped
-    callback was supplied to, and invoked by, the runner.
+    the lease/engine suites). It establishes only that a callback
+    was supplied to, and invoked by, the runner.
+
+    Checks are minimal sanity/presence checks only; they are not full
+    schema validation.  ``len(manifest_sha256) == 64`` does not prove
+    the digest is hexadecimal or cryptographically valid.  truthy
+    identity digest and resources do not prove their full structure or
+    provenance.  ``dict(context)`` is a shallow copy; nested values
+    remain shared references.  It proves only callback invocation/capture
+    in this direct-runner harness.  It does not prove durable
+    persistence, lease ownership/fencing, stale-owner rejection,
+    callback-before-sandbox ordering, or ``DeploymentEngine``'s fenced
+    transaction.
     """
     def _record(context: Dict[str, Any]) -> None:
         if context.get("operation") != "apply":

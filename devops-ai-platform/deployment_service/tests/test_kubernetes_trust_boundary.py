@@ -663,7 +663,7 @@ def test_dry_run_never_falls_back_to_client_validation(wired, monkeypatch):
 
 def test_namespace_switch_is_refused(wired):
     runner, sandbox, manifest = wired
-    # Supply a valid durable handoff so the namespace guard is the only
+    # Supply a valid handoff callback so the namespace guard is the only
     # remaining refusal: without it, a missing handoff would mask a
     # weakened namespace check with an unrelated BLOCKED (the
     # allow-namespace-switch mutation probe must still be caught).
