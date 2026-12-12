@@ -102,6 +102,36 @@ def record(case: str, requested: str, observed: str, ok: bool) -> bool:
     return ok
 
 
+def recording_handoff(store: List[Dict[str, Any]]):
+    """In-memory test double for the runner's APPLY handoff callback.
+
+    The production runner refuses every mutating ``apply`` that lacks a
+    ``before_handoff`` callback (P2.1). This harness drives the runner
+    directly, outside ``DeploymentEngine``, so it supplies the seam
+    itself: validate the trusted context shape and append a copy to
+    ``store`` for later assertions.
+
+    This is NOT the production durable-evidence mechanism. It does
+    not persist operation evidence to any durable store, does not
+    enforce execution-lease ownership or fencing, and does not
+    exercise ``DeploymentEngine``'s fenced evidence-commit transaction
+    (that path is covered by the deployment-service-to-Kind E2E and
+    the lease/engine suites). It establishes only that a valid-shaped
+    callback was supplied to, and invoked by, the runner.
+    """
+    def _record(context: Dict[str, Any]) -> None:
+        if context.get("operation") != "apply":
+            raise ValueError(f"unexpected handoff operation: {context.get('operation')!r}")
+        if len(context.get("manifest_sha256", "")) != 64:
+            raise ValueError("handoff context lacks a manifest sha256")
+        if not context.get("approved_identity_digest"):
+            raise ValueError("handoff context lacks the approved identity digest")
+        if not context.get("resources"):
+            raise ValueError("handoff context lacks declared resources")
+        store.append(dict(context))
+    return _record
+
+
 class Blocked(RuntimeError):
     """The environment cannot host the proof."""
 
@@ -553,14 +583,19 @@ def check_malicious_manifests(runner: KubectlRunnerService, workdir: Path) -> No
         "nodeport-service": "apiVersion: v1\nkind: Service\nmetadata: {name: s}\n"
                             "spec: {type: NodePort, ports: [{port: 80, nodePort: 30001}]}\n",
     }
+    approved = runner.execution_identity()
     for name, manifest in attacks.items():
         path = workdir / f"attack-{name}.yaml"
         path.write_text(manifest)
-        result = runner.apply(str(path))
+        handoffs: List[Dict[str, Any]] = []
+        result = runner.apply(str(path), approved_identity=approved,
+                              before_handoff=recording_handoff(handoffs))
         record(f"malicious-manifest:{name}",
                "BLOCKED before any kubectl process starts",
                f"status={result['status']} reason={result.get('stderr', '')[:120]!r}",
-               result["status"] == "BLOCKED")
+               result["status"] == "BLOCKED"
+               and "manifest policy rejected" in result.get("stderr", "")
+               and handoffs == [])
 
 
 def check_kubeconfig_attacks(fixture: Dict[str, Any]) -> None:
@@ -674,12 +709,27 @@ def check_deploy_and_rollback(runner: KubectlRunnerService, workdir: Path,
            bool(approved_identity.digest()) and approved_identity.namespace == NAMESPACE
            and bool(approved_identity.ca_fingerprint_sha256))
 
-    applied = runner.apply(str(manifest), approved_identity=approved_identity)
+    handoffs = []
+    applied = runner.apply(str(manifest), approved_identity=approved_identity,
+                           before_handoff=recording_handoff(handoffs))
     record("deploy:apply-through-sandbox",
            "the approved manifest is applied inside the sandbox",
            f"status={applied['status']} "
            f"detail={(applied.get('stdout') or applied.get('stderr', ''))[:140]!r}",
            applied["status"] == "PASS")
+    # Invocation-only check: the in-memory double recorded the context
+    # during the runner operation. This does not prove durable
+    # persistence, lease fencing, or callback-before-sandbox ordering
+    # (ordering is established by the runner source and the unit
+    # suite's interleaving assertion, not by this post-return check).
+    record("deploy:runner-handoff-callback-invoked",
+           "runner handoff callback was invoked and its context was "
+           "recorded by the in-memory test double",
+           f"handoffs={len(handoffs)} "
+           f"sha256={(handoffs[0]['manifest_sha256'][:16] if handoffs else '')}...",
+           len(handoffs) == 1
+           and handoffs[0]["manifest_sha256"] == applied.get("manifest_sha256")
+           and bool(handoffs[0]["approved_identity_digest"]))
     record("approval:applied-hash-equals-approved-hash",
            f"approved sha256 == applied sha256 ({approved_hash[:16]}...)",
            f"approved={approved_hash[:16]} applied={applied.get('manifest_sha256','')[:16]}",
@@ -725,25 +775,43 @@ def check_tamper_and_switch(runner: KubectlRunnerService, workdir: Path,
     tampered = workdir / "tampered.yaml"
     tampered.write_text(base.replace("allowPrivilegeEscalation: false",
                                      "allowPrivilegeEscalation: true", 1))
-    result = runner.apply(str(tampered), approved_identity=runner.execution_identity())
+    # Each negative case supplies a valid handoff so the named guard is
+    # the only remaining refusal (a missing handoff would otherwise
+    # mask a weakened policy/namespace guard behind an unrelated BLOCKED).
+    tamper_handoffs: List[Dict[str, Any]] = []
+    result = runner.apply(str(tampered), approved_identity=runner.execution_identity(),
+                          before_handoff=recording_handoff(tamper_handoffs))
     record("tamper:manifest-modified-after-approval",
            "BLOCKED before execution",
-           f"status={result['status']}", result["status"] == "BLOCKED")
+           f"status={result['status']}",
+           result["status"] == "BLOCKED"
+           and "manifest policy rejected" in result.get("stderr", "")
+           and tamper_handoffs == [])
 
     switched = workdir / "switched.yaml"
     switched.write_text(base.replace("  name: checkout-service\n",
                                      "  name: checkout-service\n"
                                      "  namespace: kube-system\n", 1))
-    result = runner.apply(str(switched), approved_identity=runner.execution_identity())
+    switch_handoffs: List[Dict[str, Any]] = []
+    result = runner.apply(str(switched), approved_identity=runner.execution_identity(),
+                          before_handoff=recording_handoff(switch_handoffs))
     record("switch:namespace-declared-in-manifest",
            "BLOCKED: the manifest may not choose its namespace",
-           f"status={result['status']}", result["status"] == "BLOCKED")
+           f"status={result['status']}",
+           result["status"] == "BLOCKED"
+           and "manifest policy rejected" in result.get("stderr", "")
+           and switch_handoffs == [])
 
+    ns_handoffs: List[Dict[str, Any]] = []
     result = runner.apply(str(workdir / "deployment.yaml"), namespace="kube-system",
-                          approved_identity=runner.execution_identity())
+                          approved_identity=runner.execution_identity(),
+                          before_handoff=recording_handoff(ns_handoffs))
     record("switch:namespace-requested-by-caller",
            "BLOCKED: the caller may not choose the namespace",
-           f"status={result['status']}", result["status"] == "BLOCKED")
+           f"status={result['status']}",
+           result["status"] == "BLOCKED"
+           and "host-owned execution namespace" in result.get("stderr", "")
+           and ns_handoffs == [])
 
     result = runner.rollout_undo("--all", approved_identity=runner.execution_identity())
     record("escape:rollout-target-is-not-a-free-string",
@@ -768,10 +836,22 @@ def check_live_cluster_identity_binding(runner: KubectlRunnerService, workdir: P
 
     live = runner.execution_identity()
 
+    unbound_handoffs: List[Dict[str, Any]] = []
+    unbound = runner.apply(str(manifest),
+                           before_handoff=recording_handoff(unbound_handoffs))
+    # Reason-specific: identity binding is verified inside the runner
+    # before the handoff seam and before any sandbox dispatch, so a
+    # BLOCKED here must carry the binding guard's own message (stable
+    # substring from verify_binding) -- an unrelated preflight failure
+    # (kubeconfig, policy, namespace) cannot satisfy this assertion.
     record("identity:mutation-without-approval-is-refused",
            "BLOCKED: an unbound mutation never reaches the live cluster",
-           f"status={runner.apply(str(manifest))['status']}",
-           runner.apply(str(manifest))["status"] == "BLOCKED")
+           f"status={unbound['status']} "
+           f"detail={(unbound.get('stderr') or '')[:140]!r}",
+           unbound["status"] == "BLOCKED"
+           and "no approved Kubernetes execution identity is bound to this run"
+           in unbound.get("stderr", "")
+           and unbound_handoffs == [])
 
     for field, value, label in (
         ("api_server", "https://attacker.invalid:6443", "endpoint"),
@@ -784,12 +864,21 @@ def check_live_cluster_identity_binding(runner: KubectlRunnerService, workdir: P
         ("network_identity", "some-shared-network", "sandbox network"),
     ):
         stale = KubernetesExecutionIdentity(**{**live.to_dict_fields(), field: value})
-        result = runner.apply(str(manifest), approved_identity=stale)
+        stale_handoffs: List[Dict[str, Any]] = []
+        result = runner.apply(str(manifest), approved_identity=stale,
+                              before_handoff=recording_handoff(stale_handoffs))
+        # As above: require the binding guard's own rejection message,
+        # so an unrelated preflight BLOCKED cannot pass for the wrong
+        # reason. The callback here is valid-shaped, so it cannot be
+        # the source of the refusal.
         record(f"identity:{label.replace(' ', '-')}-switch-is-refused",
                f"BLOCKED: a moved {label} must not reach the live cluster",
                f"status={result['status']} "
                f"detail={(result.get('stderr') or '')[:120]!r}",
-               result["status"] == "BLOCKED")
+               result["status"] == "BLOCKED"
+               and "the Kubernetes execution target changed after approval"
+               in result.get("stderr", "")
+               and stale_handoffs == [])
 
 
 def check_server_side_validation_failure(runner: KubectlRunnerService,

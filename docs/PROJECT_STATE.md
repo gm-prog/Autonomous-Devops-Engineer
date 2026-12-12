@@ -266,3 +266,31 @@ The exact source head `25e077031aaa37d46c42aa5584ffa70069d5c9c3` had workflow [4
 ### Current safety invariants
 
 Do not weaken attempt/result ID correlation, monotonic mutation uncertainty, the 16-attempt/32-resource evidence bounds, lease fencing, or the rule that operation evidence alone never authorizes automatic Kubernetes rollback. P2.2 conditional compensation and P2.3 broader acceptance remain separate follow-on scopes.
+
+
+<!-- P2.1-CI-REPAIR-2026-12-12 -->
+## Latest snapshot override — 2026-12-12 (P2.1 CI repair, uncommitted)
+
+This section supersedes earlier PR #16 head/CI descriptions where they conflict.
+
+- Preflight re-verified: branch `fix/p2.1-kubernetes-attempt-correlation`, HEAD `37b8b7ae8516d3737e6d55828f28dcc1e527408c`, clean at start. PR #16 OPEN / NOT MERGED, mergeable, base `arena/p2.1-result-contract-fix-20261114` at `334c87a2341da1393922a405e780c5e371e61ed8`, zero reviews.
+- Hosted run [43701969925](https://github.com/gm-prog/Autonomous-Devops-Engineer/actions/runs/43701969925) on `37b8b7a`: **9 success, 2 failures** — `Phase 8.6-A Kubernetes trust boundary (unit)` (mutation step: `allow-namespace-switch` and `skip-manifest-policy` ESCAPED, masked by the new missing-handoff BLOCKED) and `Phase 8.6-A live Kind Kubernetes E2E` (60/65; legitimate direct-runner `apply` BLOCKED for missing durable handoff, cascading to 4 checks). The `25e0770` 11/11 green run does NOT cover `37b8b7a` or this repair.
+- Repair (uncommitted, tests/harness/docs only — **no production code changed**):
+  1. `test_kubernetes_trust_boundary.py`: namespace-switch / tampered-manifest / cluster-scoped-manifest tests now supply a valid handoff and assert guard-specific reasons, uncalled handoff, zero sandbox calls.
+  2. `e2e/kubernetes_sandbox_kind_e2e.py`: new validating `recording_handoff()` — an in-memory runner-callback test double that does not persist evidence or enforce lease fencing — supplied at every `apply()` call site (positive and negative), plus a `deploy:runner-handoff-callback-invoked` check (invocation/capture only, not durability or ordering); negative cases assert guard-specific BLOCKED reasons.
+  3. `docs/WORK_LOG.md` evidence entry dated 2026-12-12.
+- Local evidence (Python 3.11.18, hash-pinned test deps): trust-boundary suites 255 passed/1 skipped; mutation probes **70/70 caught** (both former escapes now caught); focused engine/provenance/trust-boundary 258 passed; full deployment-service suite 638 passed with 26 pre-existing live-Redis (`127.0.0.1:6399` refused) failures in dispatch-contract tests only.
+- **Unverified:** live Kind E2E locally (no Docker/Kind/kubectl here) — requires hosted CI on the exact repair head after authorized commit/push. Nothing has been committed, pushed, approved, or merged. Merge remains **NO-GO** pending green exact-head CI, branch-protection verification (`gh pr checks 16 --required`), and independent approval.
+- Invariants preserved unchanged: durable handoff required before any sandbox apply, lease fencing, exact attempt-ID correlation, monotonic uncertainty, 16-attempt/32-resource evidence bounds, and evidence-never-authorizes-rollback. P2.2/P2.3 remain out of scope.
+
+
+<!-- P2.1-EVIDENCE-INTEGRITY-2026-12-12 -->
+## Evidence-integrity correction — 2026-12-12 (supersedes durability wording above)
+
+Arena's independent review of the uncommitted repair found the direct Kind harness's `recording_handoff()` described as a durable/fenced commit. Corrected (harness/docs only, no production change, trust-boundary test file untouched by this task):
+
+- `recording_handoff()` is an **in-memory runner-callback test double**: it validates context shape and appends a copy for assertions. It does not persist operation evidence, enforce lease ownership/fencing, reject stale owners, or exercise `DeploymentEngine`'s durable fenced commit. The positive check is now `deploy:runner-handoff-callback-invoked` (invocation/capture only — not durability, fencing, or ordering proof).
+- Unbound/stale-identity Kind cases now assert the `verify_binding` rejection substrings (`no approved Kubernetes execution identity is bound to this run` / `the Kubernetes execution target changed after approval`) in addition to BLOCKED and an empty handoff recorder.
+- Evidence levels, kept distinct: direct Kind harness = runner-callback contract; production durable lease-fenced handoff = deployment-service-to-Kind/service-HTTP E2E route plus lease/engine suites. Hosted run 43701969925 is historical evidence for `37b8b7a` only, **not** for this uncommitted diff. Live Kind E2E: **NOT RUN LOCALLY** (no Docker/Kind/kubectl here).
+- Post-remediation local evidence: trust suites 255 passed/1 skipped; mutation probes 70/70 caught (67 direct, 3 layered), both former escapes individually caught; host-execution guard clean (10 modules); offline harness identity assertions verified against a fake sandbox. Earlier full-suite figure (638 passed, 26 Redis `127.0.0.1:6399` connection failures, no clean-tree baseline rerun) stands unchanged and those failures are not reclassified as passes.
+- Still uncommitted/unstaged; nothing pushed/approved/merged. **NO-GO** unchanged pending authorized publication, green exact-head hosted CI, branch-protection verification, and independent approval.

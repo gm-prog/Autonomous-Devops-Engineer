@@ -663,9 +663,17 @@ def test_dry_run_never_falls_back_to_client_validation(wired, monkeypatch):
 
 def test_namespace_switch_is_refused(wired):
     runner, sandbox, manifest = wired
+    # Supply a valid durable handoff so the namespace guard is the only
+    # remaining refusal: without it, a missing handoff would mask a
+    # weakened namespace check with an unrelated BLOCKED (the
+    # allow-namespace-switch mutation probe must still be caught).
+    handoffs = []
     result = runner.apply(str(manifest), namespace="kube-system",
-                          approved_identity=runner.execution_identity())
+                          approved_identity=runner.execution_identity(),
+                          before_handoff=handoffs.append)
     assert result["status"] == "BLOCKED"
+    assert "host-owned execution namespace" in result["stderr"]
+    assert handoffs == [], "a refused namespace must not reach the handoff"
     assert sandbox.calls == [], "a refused namespace must not reach the sandbox"
 
 
@@ -674,8 +682,15 @@ def test_tampered_manifest_is_refused_before_execution(wired):
     approved = runner.execution_identity()
     manifest.write_text(_mutate("allowPrivilegeEscalation: false",
                                 "allowPrivilegeEscalation: true"))
-    result = runner.apply(str(manifest), approved_identity=approved)
+    # As above: a valid handoff isolates the manifest-policy guard, so
+    # the skip-manifest-policy mutation cannot hide behind the
+    # missing-handoff BLOCKED.
+    handoffs = []
+    result = runner.apply(str(manifest), approved_identity=approved,
+                          before_handoff=handoffs.append)
     assert result["status"] == "BLOCKED"
+    assert "manifest policy rejected" in result["stderr"]
+    assert handoffs == [], "a policy-refused manifest must not reach the handoff"
     assert sandbox.calls == []
 
 
@@ -683,8 +698,13 @@ def test_cluster_scoped_manifest_is_refused_before_execution(wired):
     runner, sandbox, manifest = wired
     approved = runner.execution_identity()
     manifest.write_text(ATTACKS["cluster_role"])
-    assert runner.apply(str(manifest),
-                        approved_identity=approved)["status"] == "BLOCKED"
+    handoffs = []
+    result = runner.apply(str(manifest),
+                          approved_identity=approved,
+                          before_handoff=handoffs.append)
+    assert result["status"] == "BLOCKED"
+    assert "manifest policy rejected" in result["stderr"]
+    assert handoffs == [], "a policy-refused manifest must not reach the handoff"
     assert sandbox.calls == []
 
 
